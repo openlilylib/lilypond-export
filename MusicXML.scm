@@ -31,7 +31,7 @@
 ;%                                                                             %
 ;%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-;% TODO ties, slurs, grace notes
+;% TODO slurs, grace notes
 
 (define-module (lilypond-export MusicXML))
 
@@ -60,6 +60,10 @@
     (define notenames '(C D E F G A B))
     (define types '("breve" "breve" "whole" "half" "quarter" "eighth" "16th" "32nd" "64th" "128th"))
     (define (writeln x . args) (if (> (length args) 0) (apply format #t x args)(display x))(newline))
+    ; pitch+voice key for pending-ties hash: (notename octave alteration voice)
+    (define pending-ties (make-hash-table))
+    (define (pitch-key p v)
+      (list (ly:pitch-notename p) (ly:pitch-octave p) (ly:pitch-alteration p) v))
     (define (writepitch p)
       (if (ly:pitch? p)
           (let ((notename (list-ref notenames (ly:pitch-notename p)))
@@ -136,35 +140,50 @@
             (beam (ly:assoc-get 'beam opts))
             (tuplet (ly:assoc-get 'tuplet opts))
             (lyrics (ly:assoc-get 'lyrics opts))
-            (moment (ly:assoc-get 'moment opts)))
+            (moment (ly:assoc-get 'moment opts))
+            (tie-start (ly:assoc-get 'tie-start opts #f #f)))
 ;(ly:message "-----> lyrics ~A" lyrics)
         (case (ly:music-property m 'name)
 
           ((NoteEvent)
-           (writeln "<note>")
-           (if chord (writeln "<chord />"))
-           (writepitch (ly:music-property m 'pitch))
-           (writeduration dur moment)
-
-           (writeln "<voice>~A</voice>" voice)
-           (writetype dur)
-           (if accidental
-               (writeln "<accidental>~A</accidental>" (acctext accidental)))
-           (writedots (if (ly:duration? dur) (ly:duration-dot-count dur) 0))
-
-           (if (symbol? beam) (writeln "<beam number=\"1\">~A</beam>" beam))
-           (writetimemod dur)
-           (writetuplet tuplet)
-           (if (and (not chord) (list? lyrics))
-               (for-each
-                (lambda (indexed-lyric)
-                  ;(ly:message "~A" indexed-lyric)
-                  (writeln "<lyric number=\"~A\"><syllabic>single</syllabic><text>~A</text></lyric>"
-                    (+ 1 (list-ref indexed-lyric 1))
-                    (list-ref indexed-lyric 0))
-                  ) (map list lyrics (iota (length lyrics)))))
-
-           (writeln "</note>"))
+           (let* ((pitch (ly:music-property m 'pitch))
+                  (pkey (if (ly:pitch? pitch) (pitch-key pitch voice) #f))
+                  (tie-stop (and pkey (hash-ref pending-ties pkey #f)))
+                  ; single notes keep TieEvent in own articulations; chords get tie-start from opts
+                  (own-artics (ly:music-property m 'articulations))
+                  (self-tie (pair? (filter (lambda (a) (music-is? a 'TieEvent)) own-artics)))
+                  (effective-tie-start (or tie-start self-tie)))
+             (if tie-stop (hash-remove! pending-ties pkey))
+             (writeln "<note>")
+             (if chord (writeln "<chord />"))
+             (writepitch pitch)
+             (writeduration dur moment)
+             (if tie-stop (writeln "<tie type=\"stop\" />"))
+             (if effective-tie-start (writeln "<tie type=\"start\" />"))
+             (if (and effective-tie-start pkey) (hash-set! pending-ties pkey #t))
+             (writeln "<voice>~A</voice>" voice)
+             (writetype dur)
+             (if accidental
+                 (writeln "<accidental>~A</accidental>" (acctext accidental)))
+             (writedots (if (ly:duration? dur) (ly:duration-dot-count dur) 0))
+             (if (symbol? beam) (writeln "<beam number=\"1\">~A</beam>" beam))
+             (writetimemod dur)
+             (if (or tie-stop effective-tie-start (pair? tuplet))
+                 (begin
+                  (writeln "<notations>")
+                  (if tie-stop (writeln "<tied type=\"stop\" />"))
+                  (if effective-tie-start (writeln "<tied type=\"start\" />"))
+                  (if (pair? tuplet)
+                      (writeln "<tuplet number=\"1\" placement=\"above\" type=\"~A\" />" (car tuplet)))
+                  (writeln "</notations>")))
+             (if (and (not chord) (list? lyrics))
+                 (for-each
+                  (lambda (indexed-lyric)
+                    (writeln "<lyric number=\"~A\"><syllabic>single</syllabic><text>~A</text></lyric>"
+                      (+ 1 (list-ref indexed-lyric 1))
+                      (list-ref indexed-lyric 0))
+                    ) (map list lyrics (iota (length lyrics)))))
+             (writeln "</note>")))
 
           ((RestEvent)
            (writeln "<note>")
@@ -182,12 +201,13 @@
            (let* ((elements (ly:music-property m 'elements))
                   (notes (filter (lambda (m) (music-is? m 'NoteEvent)) elements))
                   (note-count (length notes))
-                  (artics (filter (lambda (m) (not (music-is? m 'NoteEvent))) elements)))
-             (if (> note-count 0) (apply writemusic (car notes) staff voice opts))
-             ;(set! opts (assoc-remove! opts 'beam))
+                  (artics (filter (lambda (m) (not (music-is? m 'NoteEvent))) elements))
+                  (has-tie (pair? (filter (lambda (a) (music-is? a 'TieEvent)) artics)))
+                  (tie-opts (if has-tie (cons '(tie-start . #t) opts) opts)))
+             (if (> note-count 0) (apply writemusic (car notes) staff voice tie-opts))
              (for-each
               (lambda (n)
-                (apply writemusic n staff voice (cons '(chord . #t) opts))
+                (apply writemusic n staff voice (cons '(chord . #t) tie-opts))
                 ) (cdr notes))
              ))
 
