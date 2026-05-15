@@ -52,11 +52,9 @@
    ))
 
 (define-public (exportMusicXML musicexport filename . options)
-  (let ((grid (tree-create 'grid))
-        (bar-list (sort (filter integer? (tree-get-keys musicexport '())) (lambda (a b) (< a b))) )
-        (finaltime (tree-get musicexport '(finaltime)))
-        (division-dur (tree-get musicexport '(division-dur)))
-        (divisions 1))
+  (let* ((grid (tree-create 'grid))
+         (division-dur (tree-get musicexport '(division-dur)))
+         (divisions 1))
     (define notenames '(C D E F G A B))
     (define types '("breve" "breve" "whole" "half" "quarter" "eighth" "16th" "32nd" "64th" "128th"))
     (define (writeln x . args) (if (> (length args) 0) (apply format #t x args)(display x))(newline))
@@ -192,6 +190,21 @@
              ))
 
           )))
+    (define (bar-has-notes? b)
+      (let ((found #f))
+        (tree-walk-branch musicexport (list b)
+          (lambda (path key value)
+            (if (ly:music? value) (set! found #t))))
+        found))
+    (define (drop-trailing-empty bl)
+      (let loop ((rev (reverse bl)))
+        (if (or (null? rev) (bar-has-notes? (car rev)))
+            (reverse rev)
+            (loop (cdr rev)))))
+    (define bar-list
+      (drop-trailing-empty
+       (sort (filter integer? (tree-get-keys musicexport '()))
+             (lambda (a b) (< a b)))))
 
     (if (ly:duration? division-dur) (set! divisions (/ 64 (duration-factor division-dur))))
     (ly:message "divisions: ~A" divisions)
@@ -298,7 +311,7 @@
                      ) (sort (tree-get-keys grid (list staff)) (lambda (a b) (< a b))))
 
                   (writeln "</measure>")
-                  )) (sort (filter integer? (tree-get-keys musicexport '())) (lambda (a b) (< a b))))
+                  )) bar-list)
 
              (writeln "</part>")
              ) staff-list)
