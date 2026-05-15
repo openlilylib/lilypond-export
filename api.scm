@@ -387,15 +387,20 @@
     (let ((id 0))
       (make-engraver
        ((initialize trans)
-        ; TODO StaffGroup hierarchy! -> ly:context-property-where-defined !
-        (let* ((parent-context (ly:context-find context 'Score)) ;(ly:context-parent context)) ; look in parent context for current staff count
-                (psc (ly:context-property parent-context ctprop::staff-context-count 0)))
+        (let* ((score-context (ly:context-find context 'Score))
+               (psc (ly:context-property score-context ctprop::staff-context-count 0))
+               (musicexport (ly:context-property context ctprop::music-export))
+               (parent-ctx (ly:context-parent context))
+               (group-sym (if (ly:context? parent-ctx) (ly:context-name parent-ctx) #f)))
           (set! psc (1+ psc))
-          (ly:context-set-property! parent-context ctprop::staff-context-count psc)
+          (ly:context-set-property! score-context ctprop::staff-context-count psc)
           (set! id psc)
           (ly:context-set-property! context ctprop::staff-id id)
-          (ly:message "init Staff ~A" id)
+          (ly:message "init Staff ~A (parent: ~A)" id group-sym)
           (ly:context-set-property! context ctprop::export-step (tree-create 'timestep))
+          ; store parent group type so MusicXML can emit <part-group> brackets/braces
+          (if (and (tree? musicexport) (memq group-sym '(PianoStaff GrandStaff StaffGroup)))
+              (tree-set! musicexport (list 'staffgroups id) group-sym))
           ))
 
        ((start-translation-timestep trans)

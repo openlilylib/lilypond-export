@@ -213,12 +213,33 @@
           (writeln "<!DOCTYPE score-partwise PUBLIC \"-//Recordare//DTD MusicXML 3.0 Partwise//EN\" \"http://www.musicxml.org/dtds/partwise.dtd\">")
           (writeln "<score-partwise version=\"3.0\">")
           (writeln "<part-list>")
-          (for-each
-           (lambda (staff)
-             (writeln "<score-part id=\"P~A\">" staff)
-             (writeln "<part-name>Part ~A</part-name>" staff)
-             (writeln "</score-part>")
-             ) staff-list)
+          (let ((group-number 0)
+                (current-group #f))
+            (for-each
+             (lambda (staff)
+               (let ((group (tree-get musicexport (list 'staffgroups staff))))
+                 ; close current group if this staff belongs to a different one
+                 (if (and current-group (not (equal? group current-group)))
+                     (begin
+                      (writeln "<part-group number=\"~A\" type=\"stop\"/>" group-number)
+                      (set! current-group #f)))
+                 ; open new group when one starts
+                 (if (and (symbol? group) (not current-group))
+                     (begin
+                      (set! group-number (1+ group-number))
+                      (set! current-group group)
+                      (writeln "<part-group number=\"~A\" type=\"start\">" group-number)
+                      (writeln "<group-symbol>~A</group-symbol>"
+                        (case group ((PianoStaff GrandStaff) "brace") (else "bracket")))
+                      (writeln "<group-barline>yes</group-barline>")
+                      (writeln "</part-group>")))
+                 (writeln "<score-part id=\"P~A\">" staff)
+                 (writeln "<part-name/>")
+                 (writeln "</score-part>")
+                 )) staff-list)
+            ; close final open group
+            (if current-group
+                (writeln "<part-group number=\"~A\" type=\"stop\"/>" group-number)))
           (writeln "</part-list>")
 
           (for-each
